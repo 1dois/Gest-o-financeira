@@ -1,0 +1,46 @@
+// Recebe o HTML enviado pelo botão "Gravar" e grava como index.html no GitHub.
+// O Netlify detecta o novo commit e republica o site automaticamente.
+exports.handler = async (event) => {
+  if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Método não permitido' };
+
+  let body;
+  try { body = JSON.parse(event.body || '{}'); }
+  catch (e) { return { statusCode: 400, body: 'JSON inválido' }; }
+
+  const { SENHA_GRAVAR, GITHUB_TOKEN, GITHUB_REPO, GITHUB_BRANCH = 'main' } = process.env;
+  if (!SENHA_GRAVAR || !GITHUB_TOKEN || !GITHUB_REPO) {
+    return { statusCode: 500, body: 'Variáveis de ambiente não configuradas' };
+  }
+  if (body.senha !== SENHA_GRAVAR) return { statusCode: 401, body: 'Senha incorreta' };
+
+  const html = body.html;
+  if (typeof html !== 'string' || !html.startsWith('<!DOCTYPE html>') || html.length > 3000000) {
+    return { statusCode: 400, body: 'Conteúdo inválido' };
+  }
+
+  const url = `https://api.github.com/repos/${GITHUB_REPO}/contents/index.html`;
+  const headers = {
+    Authorization: `Bearer ${GITHUB_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'gestao-casal',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  const atual = await fetch(`${url}?ref=${GITHUB_BRANCH}`, { headers });
+  let sha;
+  if (atual.ok) sha = (await atual.json()).sha;
+  else if (atual.status !== 404) return { statusCode: 502, body: 'Erro ao ler o GitHub' };
+
+  const put = await fetch(url, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      message: 'Gravar ' + new Date().toISOString(),
+      content: Buffer.from(html, 'utf8').toString('base64'),
+      branch: GITHUB_BRANCH,
+      sha,
+    }),
+  });
+  if (!put.ok) return { statusCode: 502, body: 'Erro ao gravar no GitHub' };
+  return { statusCode: 200, body: 'ok' };
+};
